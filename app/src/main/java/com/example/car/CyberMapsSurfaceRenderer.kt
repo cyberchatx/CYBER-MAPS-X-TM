@@ -1,539 +1,575 @@
 package com.example.car
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
+import android.app.Presentation
+import android.content.Context
 import android.graphics.Color
-import android.graphics.DashPathEffect
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Shader
-import android.location.Location
-import android.view.Surface
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
-import com.example.R
-import com.example.data.Destination
-import com.example.data.LocationSnapshot
-import com.example.data.bearingBetween
-import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
+import com.example.data.CyberMapsConfig
+import com.example.data.CyberMapsNavigationState
+import com.example.data.LocationTracker
+import com.example.data.MapRenderState
+import com.example.data.WebViewSecurityPolicy
+import kotlin.math.hypot
 
 /**
- * Adaptive layout profile chosen automatically from the connected Android Auto head unit's
- * safe drawable area and DPI (supports Coolwalk split-screen cards, compact 7" radios,
- * standard 16:9/4:3 displays, ultrawide cockpit strips, and portrait vertical screens).
- */
-private enum class CarHudLayoutMode {
-    MINI_DASHBOARD,
-    COMPACT,
-    WIDE_LANDSCAPE,
-    PORTRAIT,
-    STANDARD,
-}
-
-private data class HudPalette(
-    val bg: Int,
-    val primary: Int,
-    val primarySoft: Int,
-    val primaryGrid: Int,
-    val glowCenter: Int,
-    val routeAccent: Int,
-    val textPrimary: Int,
-    val textMuted: Int,
-    val badgeBg: Int,
-    val badgeBorder: Int,
-    val vehicleOutline: Int,
-)
-
-/**
- * Fully adaptive Canvas SurfaceCallback renderer for Android Auto.
- * Automatically adjusts scale, density (DPI), Day/Night palette, typography sizes,
- * badge widths, radar proportions, and pan bounds for every car head unit.
+ * Renders the ORIGINAL Cyber Maps X CesiumJS 3D web application (https://cybermaps-x.base44.app)
+ * directly onto the Android Auto Surface via Android's officially supported
+ * VirtualDisplay + Presentation + hardware-accelerated WebView architecture.
+ *
+ * No 2D Canvas replacement map or simulated rendering is used.
  */
 class CyberMapsSurfaceRenderer(
     private val carContext: CarContext,
+    private val locationTracker: LocationTracker,
 ) : SurfaceCallback {
 
-    private var surface: Surface? = null
-    private var visibleArea: Rect? = null
-    private var stableArea: Rect? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val displayManager =
+        carContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+
+    private var virtualDisplay: VirtualDisplay? = null
+    private var presentation: Presentation? = null
+    private var webView: WebView? = null
+
     private var surfaceWidth: Int = 0
     private var surfaceHeight: Int = 0
     private var surfaceDpi: Int = 160
+    private var visibleArea: Rect? = null
+    private var stableArea: Rect? = null
+    private var isResumed: Boolean = false
+    private var isReleased: Boolean = false
+    private var lastLoadedUrl: String? = null
+    private var pageLoaded: Boolean = false
 
-    private var panOffsetX = 0f
-    private var panOffsetY = 0f
-    private var zoomScale = 1.0f // 0.5f .. 3.0f
+    internal val hasVirtualDisplay: Boolean
+        get() = virtualDisplay != null
 
-    private var latestLocation: LocationSnapshot? = null
-    private var activeDestination: Destination? = null
-    private var isPanMode = false
+    internal val hasPresentation: Boolean
+        get() = presentation != null
 
-    private var logoBitmap: Bitmap? = runCatching {
-        BitmapFactory.decodeResource(carContext.resources, R.drawable.ic_cyber_maps_banner)
-    }.getOrNull()
+    internal val hasWebView: Boolean
+        get() = webView != null
 
-    private val darkPalette = HudPalette(
-        bg = Color.parseColor("#020C18"),
-        primary = Color.parseColor("#00E5FF"),
-        primarySoft = Color.parseColor("#5500E5FF"),
-        primaryGrid = Color.parseColor("#1F00E5FF"),
-        glowCenter = Color.parseColor("#2E00E5FF"),
-        routeAccent = Color.parseColor("#00E676"),
-        textPrimary = Color.parseColor("#EBF7FF"),
-        textMuted = Color.parseColor("#8AA8C5"),
-        badgeBg = Color.parseColor("#CC071525"),
-        badgeBorder = Color.parseColor("#5500E5FF"),
-        vehicleOutline = Color.parseColor("#EBF7FF"),
-    )
+    internal val currentVisibleArea: Rect?
+        get() = visibleArea
 
-    private val lightPalette = HudPalette(
-        bg = Color.parseColor("#EAF3FA"),
-        primary = Color.parseColor("#006E8A"),
-        primarySoft = Color.parseColor("#66006E8A"),
-        primaryGrid = Color.parseColor("#26006E8A"),
-        glowCenter = Color.parseColor("#2200A6CC"),
-        routeAccent = Color.parseColor("#008A4B"),
-        textPrimary = Color.parseColor("#071A2E"),
-        textMuted = Color.parseColor("#3E5872"),
-        badgeBg = Color.parseColor("#E6FFFFFF"),
-        badgeBorder = Color.parseColor("#66006E8A"),
-        vehicleOutline = Color.parseColor("#FFFFFF"),
-    )
+    internal val currentStableArea: Rect?
+        get() = stableArea
 
-    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val dashedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val vehicleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val vehiclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val vehicleOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val targetLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val targetPinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true }
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true }
-    private val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal val currentSurfaceWidth: Int
+        get() = surfaceWidth
 
-    private val badgeRect = RectF()
-    private val logoDestRect = RectF()
+    internal val currentSurfaceHeight: Int
+        get() = surfaceHeight
 
     init {
-        carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
-    }
-
-    fun updateState(
-        location: LocationSnapshot?,
-        destination: Destination?,
-        panMode: Boolean,
-    ) {
-        latestLocation = location
-        activeDestination = destination
-        isPanMode = panMode
-        renderFrame()
-    }
-
-    fun refreshThemeAndRedraw() {
-        renderFrame()
-    }
-
-    fun zoomIn() {
-        zoomScale = (zoomScale * 1.25f).coerceIn(0.5f, 3.0f)
-        renderFrame()
-    }
-
-    fun zoomOut() {
-        zoomScale = (zoomScale / 1.25f).coerceIn(0.5f, 3.0f)
-        renderFrame()
-    }
-
-    fun recenter() {
-        panOffsetX = 0f
-        panOffsetY = 0f
-        zoomScale = 1.0f
-        renderFrame()
-    }
-
-    fun release() {
         runCatching {
-            carContext.getCarService(AppManager::class.java).setSurfaceCallback(null)
+            carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
+        }.onFailure { error ->
+            Log.w(TAG, "Unable to attach SurfaceCallback: ${error.message}")
+            CyberMapsNavigationState.updateCarMapState(MapRenderState.ERROR, error.message)
         }
-        logoBitmap?.recycle()
-        logoBitmap = null
-        surface = null
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
-        surface = surfaceContainer.surface
-        surfaceWidth = surfaceContainer.width
-        surfaceHeight = surfaceContainer.height
-        surfaceDpi = surfaceContainer.dpi.takeIf { it > 0 }
+        if (isReleased) return
+        val targetSurface = surfaceContainer.surface
+        val w = surfaceContainer.width
+        val h = surfaceContainer.height
+        val dpi = surfaceContainer.dpi.takeIf { it > 0 }
             ?: carContext.resources.displayMetrics.densityDpi.takeIf { it > 0 }
             ?: 160
-        clampPanOffset()
-        renderFrame()
-    }
 
-    override fun onVisibleAreaChanged(visibleArea: Rect) {
-        this.visibleArea = visibleArea
-        clampPanOffset()
-        renderFrame()
-    }
-
-    override fun onStableAreaChanged(stableArea: Rect) {
-        this.stableArea = stableArea
-        clampPanOffset()
-        renderFrame()
-    }
-
-    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
-        surface = null
-    }
-
-    override fun onScroll(distanceX: Float, distanceY: Float) {
-        panOffsetX -= distanceX
-        panOffsetY -= distanceY
-        clampPanOffset()
-        renderFrame()
-    }
-
-    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
-        zoomScale = (zoomScale * scaleFactor).coerceIn(0.5f, 3.0f)
-        renderFrame()
-    }
-
-    override fun onFling(velocityX: Float, velocityY: Float) {
-        panOffsetX += velocityX * 0.08f
-        panOffsetY += velocityY * 0.08f
-        clampPanOffset()
-        renderFrame()
-    }
-
-    private fun currentSafeRect(): Rect {
-        val raw = stableArea ?: visibleArea ?: Rect(0, 0, surfaceWidth, surfaceHeight)
-        return if (raw.width() > 20 && raw.height() > 20) {
-            raw
-        } else {
-            Rect(0, 0, surfaceWidth, surfaceHeight)
-        }
-    }
-
-    private fun clampPanOffset() {
-        val safe = currentSafeRect()
-        val maxX = safe.width() * 0.42f
-        val maxY = safe.height() * 0.36f
-        panOffsetX = panOffsetX.coerceIn(-maxX, maxX)
-        panOffsetY = panOffsetY.coerceIn(-maxY, maxY)
-    }
-
-    private fun dpToPx(dp: Float): Float = dp * (surfaceDpi / 160f)
-
-    private fun chooseLayoutMode(safeRect: Rect): CarHudLayoutMode {
-        val density = (surfaceDpi / 160f).coerceAtLeast(0.75f)
-        val widthDp = safeRect.width() / density
-        val heightDp = safeRect.height() / density
-        val aspect = safeRect.width().toFloat() / safeRect.height().coerceAtLeast(1).toFloat()
-
-        return when {
-            widthDp < 320f || heightDp < 230f -> CarHudLayoutMode.MINI_DASHBOARD
-            aspect < 0.92f -> CarHudLayoutMode.PORTRAIT
-            aspect >= 1.95f -> CarHudLayoutMode.WIDE_LANDSCAPE
-            widthDp < 520f || heightDp < 360f -> CarHudLayoutMode.COMPACT
-            else -> CarHudLayoutMode.STANDARD
-        }
-    }
-
-    private fun applyPalette(palette: HudPalette, scaleFactor: Float) {
-        gridPaint.color = palette.primaryGrid
-        gridPaint.strokeWidth = dpToPx(1.0f * scaleFactor).coerceAtLeast(1.2f)
-
-        ringPaint.color = palette.primarySoft
-        ringPaint.strokeWidth = dpToPx(1.6f * scaleFactor).coerceAtLeast(1.8f)
-
-        dashedRingPaint.color = palette.primaryGrid
-        dashedRingPaint.strokeWidth = dpToPx(1.2f * scaleFactor).coerceAtLeast(1.4f)
-        dashedRingPaint.pathEffect = DashPathEffect(
-            floatArrayOf(dpToPx(7f * scaleFactor), dpToPx(6f * scaleFactor)),
-            0f,
-        )
-
-        vehiclePaint.color = palette.primary
-        vehicleOutlinePaint.color = palette.vehicleOutline
-        vehicleOutlinePaint.strokeWidth = dpToPx(1.8f * scaleFactor).coerceAtLeast(2f)
-
-        targetLinePaint.color = palette.routeAccent
-        targetLinePaint.strokeWidth = dpToPx(2.8f * scaleFactor).coerceAtLeast(3f)
-        targetLinePaint.pathEffect = DashPathEffect(
-            floatArrayOf(dpToPx(10f * scaleFactor), dpToPx(6f * scaleFactor)),
-            0f,
-        )
-
-        targetPinPaint.color = palette.routeAccent
-        badgePaint.color = palette.badgeBg
-        badgeBorderPaint.color = palette.badgeBorder
-        badgeBorderPaint.strokeWidth = dpToPx(1.2f * scaleFactor).coerceAtLeast(1.4f)
-
-        titlePaint.color = palette.textPrimary
-        bodyPaint.color = palette.primary
-        mutedPaint.color = palette.textMuted
-    }
-
-    fun renderFrame() {
-        val currentSurface = surface ?: return
-        if (!currentSurface.isValid || surfaceWidth <= 0 || surfaceHeight <= 0) return
-
-        val canvas = runCatching { currentSurface.lockCanvas(null) }.getOrNull() ?: return
-        try {
-            drawHud(canvas)
-        } finally {
-            runCatching { currentSurface.unlockCanvasAndPost(canvas) }
-        }
-    }
-
-    private fun drawHud(canvas: Canvas) {
-        val palette = if (carContext.isDarkMode) darkPalette else lightPalette
-        val safeRect = currentSafeRect()
-        val mode = chooseLayoutMode(safeRect)
-
-        // Adaptive typography & stroke scale relative to actual available space
-        val minSafe = min(safeRect.width(), safeRect.height()).toFloat()
-        val adaptiveUnit = (minSafe / dpToPx(360f)).coerceIn(0.68f, 1.38f)
-        applyPalette(palette, adaptiveUnit)
-
-        titlePaint.textSize = dpToPx(20f * adaptiveUnit)
-        bodyPaint.textSize = dpToPx(14f * adaptiveUnit)
-        mutedPaint.textSize = dpToPx(11.5f * adaptiveUnit)
-
-        val badgeReserveBottom = when (mode) {
-            CarHudLayoutMode.MINI_DASHBOARD -> dpToPx(36f * adaptiveUnit)
-            CarHudLayoutMode.PORTRAIT -> dpToPx(74f * adaptiveUnit)
-            CarHudLayoutMode.COMPACT -> dpToPx(56f * adaptiveUnit)
-            else -> dpToPx(68f * adaptiveUnit)
-        }
-
-        // Keep radar focal point centered within unobstructed portion of safeRect
-        val effectiveHeight = (safeRect.height() - badgeReserveBottom * 0.65f).coerceAtLeast(safeRect.height() * 0.6f)
-        val cx = safeRect.exactCenterX() + panOffsetX
-        val cy = safeRect.top + effectiveHeight * 0.5f + panOffsetY
-
-        val radiusFactor = when (mode) {
-            CarHudLayoutMode.MINI_DASHBOARD -> 0.40f
-            CarHudLayoutMode.WIDE_LANDSCAPE -> 0.39f
-            CarHudLayoutMode.PORTRAIT -> 0.36f
-            else -> 0.37f
-        }
-        val baseRadius = (min(safeRect.width().toFloat(), effectiveHeight) * radiusFactor * zoomScale)
-            .coerceAtLeast(dpToPx(40f))
-
-        // 1. Day/Night background
-        canvas.drawColor(palette.bg)
-
-        // 2. Adaptive tactical grid
-        val gridStep = (dpToPx(44f * adaptiveUnit) * zoomScale).coerceAtLeast(dpToPx(24f))
-        var gx = ((cx % gridStep) + gridStep) % gridStep
-        while (gx < surfaceWidth) {
-            canvas.drawLine(gx, 0f, gx, surfaceHeight.toFloat(), gridPaint)
-            gx += gridStep
-        }
-        var gy = ((cy % gridStep) + gridStep) % gridStep
-        while (gy < surfaceHeight) {
-            canvas.drawLine(0f, gy, surfaceWidth.toFloat(), gy, gridPaint)
-            gy += gridStep
-        }
-
-        // 3. Center radial ambient glow
-        val glowRadius = baseRadius.coerceAtLeast(dpToPx(44f))
-        vehicleGlowPaint.shader = RadialGradient(
-            cx,
-            cy,
-            glowRadius,
-            palette.glowCenter,
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(cx, cy, glowRadius, vehicleGlowPaint)
-
-        // 4. Radar rings & crosshairs
-        canvas.drawCircle(cx, cy, baseRadius, ringPaint)
-        canvas.drawCircle(cx, cy, baseRadius * 0.66f, dashedRingPaint)
-        if (mode != CarHudLayoutMode.MINI_DASHBOARD) {
-            canvas.drawCircle(cx, cy, baseRadius * 0.33f, dashedRingPaint)
-        }
-        val crossExtent = baseRadius * 1.12f
-        canvas.drawLine(cx - crossExtent, cy, cx + crossExtent, cy, gridPaint)
-        canvas.drawLine(cx, cy - crossExtent, cx, cy + crossExtent, gridPaint)
-
-        // 5. Compass labels rotated by real GPS heading (hidden on tiny Coolwalk card to prevent clutter)
-        val loc = latestLocation
-        val heading = loc?.takeIf { it.hasBearing }?.bearingDeg ?: 0f
-        if (mode != CarHudLayoutMode.MINI_DASHBOARD) {
-            val compassOffset = dpToPx(16f * adaptiveUnit)
-            val cardinals = listOf("N" to 0f, "O" to 90f, "S" to 180f, "W" to 270f)
-            mutedPaint.textAlign = Paint.Align.CENTER
-            for ((label, deg) in cardinals) {
-                val rad = Math.toRadians((deg - heading - 90f).toDouble())
-                val lx = cx + cos(rad).toFloat() * (baseRadius + compassOffset)
-                val ly = cy + sin(rad).toFloat() * (baseRadius + compassOffset) + mutedPaint.textSize * 0.35f
-                if (lx > safeRect.left + dpToPx(8f) && lx < safeRect.right - dpToPx(8f) &&
-                    ly > safeRect.top + dpToPx(12f) && ly < safeRect.bottom - dpToPx(8f)
-                ) {
-                    canvas.drawText(label, lx, ly, mutedPaint)
-                }
-            }
-        }
-
-        // 6. Active destination bearing vector & beacon
-        val dest = activeDestination
-        if (dest != null && loc != null) {
-            val results = FloatArray(1)
-            Location.distanceBetween(loc.latitude, loc.longitude, dest.latitude, dest.longitude, results)
-            val distanceMeters = results[0]
-            val bearingToDest = bearingBetween(loc.latitude, loc.longitude, dest.latitude, dest.longitude)
-            val relRad = Math.toRadians((bearingToDest - heading - 90f).toDouble())
-            val clampedDist = (baseRadius * 0.90f).coerceAtLeast(dpToPx(28f))
-            val tx = cx + cos(relRad).toFloat() * clampedDist
-            val ty = cy + sin(relRad).toFloat() * clampedDist
-
-            canvas.drawLine(cx, cy, tx, ty, targetLinePaint)
-            canvas.drawCircle(tx, ty, dpToPx(7f * adaptiveUnit), targetPinPaint)
-            canvas.drawCircle(tx, ty, dpToPx(13f * adaptiveUnit), ringPaint)
-
-            if (mode != CarHudLayoutMode.MINI_DASHBOARD) {
-                val distText = if (distanceMeters >= 1000f) {
-                    String.format(Locale.GERMANY, "%.1f km", distanceMeters / 1000f)
-                } else {
-                    String.format(Locale.GERMANY, "%.0f m", distanceMeters)
-                }
-                bodyPaint.textAlign = Paint.Align.CENTER
-                canvas.drawText(distText, tx, ty - dpToPx(19f * adaptiveUnit), bodyPaint)
-            }
-        }
-
-        // 7. Center vehicle chevron scaled to viewport
-        val arrowSize = dpToPx(15f * adaptiveUnit).coerceIn(dpToPx(10f), dpToPx(26f))
-        val path = Path().apply {
-            moveTo(cx, cy - arrowSize * 1.25f)
-            lineTo(cx + arrowSize * 0.85f, cy + arrowSize)
-            lineTo(cx, cy + arrowSize * 0.45f)
-            lineTo(cx - arrowSize * 0.85f, cy + arrowSize)
-            close()
-        }
-        canvas.drawPath(path, vehiclePaint)
-        canvas.drawPath(path, vehicleOutlinePaint)
-
-        // 8. Adaptive telemetry & user logo badges measured against actual text width
-        drawAdaptiveBadges(canvas, safeRect, mode, adaptiveUnit, loc, dest)
-    }
-
-    private fun drawAdaptiveBadges(
-        canvas: Canvas,
-        safeRect: Rect,
-        mode: CarHudLayoutMode,
-        unit: Float,
-        loc: LocationSnapshot?,
-        dest: Destination?,
-    ) {
-        val margin = dpToPx(12f * unit)
-        val padH = dpToPx(12f * unit)
-        val padV = dpToPx(8f * unit)
-        val radius = dpToPx(12f * unit)
-
-        val speedStr = if (loc != null) {
-            String.format(Locale.GERMANY, "%.0f km/h", loc.speedKmh)
-        } else {
-            "-- km/h"
-        }
-
-        if (mode == CarHudLayoutMode.MINI_DASHBOARD) {
-            // Single compact pill centered at the bottom for Coolwalk split-screen cards
-            bodyPaint.textAlign = Paint.Align.CENTER
-            val pillW = (bodyPaint.measureText(speedStr) + padH * 2f).coerceAtMost(safeRect.width() - margin * 2f)
-            val pillH = bodyPaint.textSize + padV * 1.5f
-            val left = safeRect.exactCenterX() - pillW * 0.5f
-            val top = safeRect.bottom - pillH - margin * 0.7f
-            badgeRect.set(left, top, left + pillW, top + pillH)
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint)
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBorderPaint)
-            canvas.drawText(
-                speedStr,
-                badgeRect.centerX(),
-                badgeRect.centerY() + bodyPaint.textSize * 0.35f,
-                bodyPaint,
+        if (targetSurface == null || !targetSurface.isValid || w <= 0 || h <= 0) {
+            Log.w(TAG, "Received invalid SurfaceContainer (${w}x$h @ ${dpi}dpi)")
+            CyberMapsNavigationState.updateCarMapState(
+                MapRenderState.NO_SURFACE,
+                "Invalid car surface",
             )
             return
         }
 
-        val subLabel = when {
-            isPanMode -> "Verschieben"
-            loc != null -> String.format(Locale.GERMANY, "±%.0f m • %.0f°", loc.accuracyMeters, loc.bearingDeg)
-            else -> "Warte auf GPS"
-        }
+        val sizeChanged = w != surfaceWidth || h != surfaceHeight || dpi != surfaceDpi
+        surfaceWidth = w
+        surfaceHeight = h
+        surfaceDpi = dpi
 
-        val speedW = maxOf(titlePaint.measureText(speedStr), mutedPaint.measureText(subLabel)) + padH * 2f
-        val badgeH = titlePaint.textSize + mutedPaint.textSize + padV * 2.2f
-        val blLeft = safeRect.left + margin
-        val blTop = safeRect.bottom - badgeH - margin
-        val maxLeftW = (safeRect.width() - margin * 2f).coerceAtLeast(dpToPx(90f))
-        val clampedSpeedW = speedW.coerceAtMost(maxLeftW)
+        runOnMain {
+            if (isReleased) return@runOnMain
+            try {
+                val existingDisplay = virtualDisplay
+                if (existingDisplay != null) {
+                    existingDisplay.setSurface(targetSurface)
+                    if (sizeChanged) {
+                        existingDisplay.resize(w, h, dpi)
+                    }
+                    if (presentation?.isShowing != true) {
+                        attachPresentation(existingDisplay)
+                    }
+                    applySafeAreaAndTheme()
+                    return@runOnMain
+                }
 
-        if (blTop > safeRect.top + dpToPx(20f)) {
-            badgeRect.set(blLeft, blTop, blLeft + clampedSpeedW, blTop + badgeH)
-            canvas.drawRoundRect(badgeRect, radius, radius, badgePaint)
-            canvas.drawRoundRect(badgeRect, radius, radius, badgeBorderPaint)
+                val manager = displayManager
+                    ?: throw IllegalStateException("DisplayManager unavailable")
 
-            titlePaint.textAlign = Paint.Align.LEFT
-            mutedPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(speedStr, blLeft + padH, blTop + padV + titlePaint.textSize * 0.85f, titlePaint)
-            canvas.drawText(subLabel, blLeft + padH, blTop + badgeH - padV * 0.85f, mutedPaint)
-        }
+                val createdDisplay = manager.createVirtualDisplay(
+                    VIRTUAL_DISPLAY_NAME,
+                    w,
+                    h,
+                    dpi,
+                    targetSurface,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+                ) ?: throw IllegalStateException("createVirtualDisplay returned null")
 
-        // Secondary brand / destination badge with user's uploaded Cyber Maps X logo (only if ample room)
-        val gap = dpToPx(12f * unit)
-        val availableRightW = safeRect.right - (blLeft + clampedSpeedW + gap) - margin
-        val brandStatus = dest?.name?.take(18) ?: String.format(Locale.GERMANY, "Zoom %.1fx", zoomScale)
-        val logo = logoBitmap
-        val logoAspect = if (logo != null && logo.height > 0) logo.width.toFloat() / logo.height.toFloat() else 1.8f
-        val targetLogoH = (badgeH - padV * 1.8f).coerceAtLeast(dpToPx(18f))
-        val targetLogoW = targetLogoH * logoAspect
-        val textColW = mutedPaint.measureText(brandStatus)
-        val desiredRightW = padH + targetLogoW + dpToPx(10f * unit) + textColW + padH
-
-        if (mode != CarHudLayoutMode.PORTRAIT && availableRightW >= desiredRightW.coerceAtMost(dpToPx(170f)) &&
-            blTop > safeRect.top + dpToPx(20f)
-        ) {
-            val brW = desiredRightW.coerceAtMost(availableRightW)
-            val brLeft = safeRect.right - brW - margin
-            badgeRect.set(brLeft, blTop, brLeft + brW, blTop + badgeH)
-            canvas.drawRoundRect(badgeRect, radius, radius, badgePaint)
-            canvas.drawRoundRect(badgeRect, radius, radius, badgeBorderPaint)
-
-            var textStartX = brLeft + padH
-            if (logo != null) {
-                val logoLeft = brLeft + padH
-                val logoTop = blTop + (badgeH - targetLogoH) * 0.5f
-                logoDestRect.set(logoLeft, logoTop, logoLeft + targetLogoW, logoTop + targetLogoH)
-                canvas.drawBitmap(logo, null, logoDestRect, bitmapPaint)
-                textStartX = logoLeft + targetLogoW + dpToPx(10f * unit)
-            }
-
-            if (brLeft + brW - textStartX > dpToPx(40f)) {
-                mutedPaint.textAlign = Paint.Align.LEFT
-                canvas.drawText(
-                    brandStatus,
-                    textStartX,
-                    badgeRect.centerY() + mutedPaint.textSize * 0.35f,
-                    mutedPaint,
+                virtualDisplay = createdDisplay
+                attachPresentation(createdDisplay)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to bind VirtualDisplay/Presentation for Cesium WebView", t)
+                tearDownSurfaceOnly()
+                CyberMapsNavigationState.updateCarMapState(
+                    MapRenderState.ERROR,
+                    t.message ?: t.javaClass.simpleName,
                 )
             }
         }
+    }
+
+    override fun onVisibleAreaChanged(visibleArea: Rect) {
+        if (visibleArea.isEmpty) return
+        this.visibleArea = Rect(visibleArea)
+        applySafeAreaAndTheme()
+    }
+
+    override fun onStableAreaChanged(stableArea: Rect) {
+        if (stableArea.isEmpty) return
+        this.stableArea = Rect(stableArea)
+        applySafeAreaAndTheme()
+    }
+
+    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        runOnMain {
+            tearDownSurfaceOnly()
+        }
+    }
+
+    override fun onScroll(distanceX: Float, distanceY: Float) {
+        val target = webView ?: return
+        if (!distanceX.isFinite() || !distanceY.isFinite()) return
+        val rect = activeGestureRect()
+        val startX = rect.exactCenterX()
+        val startY = rect.exactCenterY()
+        val endX = (startX - distanceX).coerceIn(rect.left.toFloat(), rect.right.toFloat())
+        val endY = (startY - distanceY).coerceIn(rect.top.toFloat(), rect.bottom.toFloat())
+        dispatchDragGesture(target, startX, startY, endX, endY, durationMs = 60L)
+    }
+
+    override fun onFling(velocityX: Float, velocityY: Float) {
+        val target = webView ?: return
+        if (!velocityX.isFinite() || !velocityY.isFinite()) return
+        val rect = activeGestureRect()
+        val startX = rect.exactCenterX()
+        val startY = rect.exactCenterY()
+        val deltaX = (velocityX * 0.08f).coerceIn(-rect.width() * 0.35f, rect.width() * 0.35f)
+        val deltaY = (velocityY * 0.08f).coerceIn(-rect.height() * 0.35f, rect.height() * 0.35f)
+        val endX = (startX + deltaX).coerceIn(rect.left.toFloat(), rect.right.toFloat())
+        val endY = (startY + deltaY).coerceIn(rect.top.toFloat(), rect.bottom.toFloat())
+        dispatchDragGesture(target, startX, startY, endX, endY, durationMs = 120L)
+    }
+
+    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        val target = webView ?: return
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return
+        val rect = activeGestureRect()
+        val cx = if (focusX.isFinite() && focusX in rect.left.toFloat()..rect.right.toFloat()) {
+            focusX
+        } else {
+            rect.exactCenterX()
+        }
+        val cy = if (focusY.isFinite() && focusY in rect.top.toFloat()..rect.bottom.toFloat()) {
+            focusY
+        } else {
+            rect.exactCenterY()
+        }
+        dispatchPinchGesture(target, cx, cy, scaleFactor.coerceIn(0.6f, 1.8f))
+    }
+
+    override fun onClick(x: Float, y: Float) {
+        val target = webView ?: return
+        if (!x.isFinite() || !y.isFinite()) return
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(downTime, downTime + 40L, MotionEvent.ACTION_UP, x, y, 0)
+        try {
+            down.source = InputDevice.SOURCE_TOUCHSCREEN
+            up.source = InputDevice.SOURCE_TOUCHSCREEN
+            target.dispatchTouchEvent(down)
+            target.dispatchTouchEvent(up)
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    fun zoomIn() {
+        val target = webView ?: return
+        val rect = activeGestureRect()
+        dispatchPinchGesture(target, rect.exactCenterX(), rect.exactCenterY(), 1.35f)
+    }
+
+    fun zoomOut() {
+        val target = webView ?: return
+        val rect = activeGestureRect()
+        dispatchPinchGesture(target, rect.exactCenterX(), rect.exactCenterY(), 0.72f)
+    }
+
+    fun reload() {
+        runOnMain {
+            if (isReleased) return@runOnMain
+            val existing = webView
+            if (existing != null) {
+                pageLoaded = false
+                CyberMapsNavigationState.updateCarMapState(MapRenderState.LOADING)
+                existing.reload()
+            } else {
+                val display = virtualDisplay ?: return@runOnMain
+                attachPresentation(display)
+            }
+        }
+    }
+
+    fun onHostResume() {
+        isResumed = true
+        runOnMain {
+            webView?.onResume()
+            webView?.resumeTimers()
+        }
+    }
+
+    fun onHostPause() {
+        isResumed = false
+        runOnMain {
+            webView?.onPause()
+        }
+    }
+
+    fun refreshTheme() {
+        runOnMain {
+            val bg = if (carContext.isDarkMode) DARK_BG else LIGHT_BG
+            webView?.setBackgroundColor(bg)
+            applySafeAreaAndTheme()
+        }
+    }
+
+    fun release() {
+        if (isReleased) return
+        isReleased = true
+        runCatching {
+            carContext.getCarService(AppManager::class.java).setSurfaceCallback(null)
+        }
+        runOnMain {
+            tearDownSurfaceOnly()
+        }
+    }
+
+    private fun attachPresentation(display: VirtualDisplay) {
+        val bgColor = if (carContext.isDarkMode) DARK_BG else LIGHT_BG
+        val newPresentation = Presentation(carContext, display.display)
+        val newWebView = createCesiumWebView(newPresentation.context, bgColor)
+
+        newPresentation.setContentView(
+            newWebView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        newPresentation.show()
+
+        presentation = newPresentation
+        webView = newWebView
+
+        if (isResumed) {
+            newWebView.onResume()
+        }
+
+        val targetUrl = lastLoadedUrl?.takeIf { it.startsWith("https://") }
+            ?: CyberMapsConfig.BASE_URL
+        pageLoaded = false
+        CyberMapsNavigationState.updateCarMapState(MapRenderState.LOADING)
+        newWebView.loadUrl(targetUrl)
+    }
+
+    private fun createCesiumWebView(context: Context, bgColor: Int): WebView {
+        return WebView(context).apply {
+            setBackgroundColor(bgColor)
+            // Explicit hardware acceleration for CesiumJS WebGL 3D terrain & buildings
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+            WebViewSecurityPolicy.applyHardenedSettings(
+                settings = settings,
+                allowContentAccess = false,
+                userAgentSuffix = "CyberMapsXAndroidAuto/1.0",
+            )
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): Boolean {
+                    // On Android Auto never launch external phone activities unexpectedly
+                    return WebViewSecurityPolicy.handleNavigationUrl(
+                        context = context,
+                        uri = request.url,
+                        allowExternalSchemes = false,
+                    )
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    super.onPageFinished(view, url)
+                    lastLoadedUrl = url?.takeIf { it.startsWith("https://") } ?: lastLoadedUrl
+                    pageLoaded = true
+                    CyberMapsNavigationState.updateCarMapState(MapRenderState.READY)
+                    applySafeAreaAndTheme()
+                }
+
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: WebResourceError,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request.isForMainFrame) {
+                        pageLoaded = false
+                        CyberMapsNavigationState.updateCarMapState(
+                            MapRenderState.ERROR,
+                            error.description?.toString(),
+                        )
+                    }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: RenderProcessGoneDetail,
+                ): Boolean {
+                    Log.e(
+                        TAG,
+                        "Car WebView renderer gone (didCrash=${
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else "unknown"
+                        })",
+                    )
+                    destroyWebViewSafely()
+                    CyberMapsNavigationState.updateCarMapState(
+                        MapRenderState.RENDER_PROCESS_GONE,
+                        "WebGL renderer terminated",
+                    )
+                    return true
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String,
+                    callback: GeolocationPermissions.Callback,
+                ) {
+                    // Grant geolocation strictly when the Android runtime permission is actually held
+                    val granted = locationTracker.checkLocationPermission()
+                    callback.invoke(origin, granted, false)
+                }
+            }
+        }
+    }
+
+    /**
+     * Exposes Android Auto host safe-area insets and Day/Night preference to the loaded web app
+     * via standard CSS custom properties without altering or replacing the CesiumJS 3D scene.
+     */
+    private fun applySafeAreaAndTheme() {
+        val currentWebView = webView ?: return
+        if (!pageLoaded) return
+        val rect = stableArea ?: visibleArea ?: return
+        val density = (surfaceDpi / 160f).coerceAtLeast(1f)
+        val topDp = (rect.top / density).toInt().coerceAtLeast(0)
+        val leftDp = (rect.left / density).toInt().coerceAtLeast(0)
+        val rightDp = ((surfaceWidth - rect.right) / density).toInt().coerceAtLeast(0)
+        val bottomDp = ((surfaceHeight - rect.bottom) / density).toInt().coerceAtLeast(0)
+        val scheme = if (carContext.isDarkMode) "dark" else "light"
+
+        val js = """
+            (function() {
+              var r = document.documentElement;
+              if (!r) return;
+              r.style.setProperty('--aa-safe-top', '${topDp}px');
+              r.style.setProperty('--aa-safe-left', '${leftDp}px');
+              r.style.setProperty('--aa-safe-right', '${rightDp}px');
+              r.style.setProperty('--aa-safe-bottom', '${bottomDp}px');
+              r.style.setProperty('--aa-color-scheme', '$scheme');
+              r.setAttribute('data-android-auto', 'true');
+            })();
+        """.trimIndent()
+        runCatching { currentWebView.evaluateJavascript(js, null) }
+    }
+
+    private fun activeGestureRect(): Rect {
+        val candidate = stableArea ?: visibleArea
+        return if (candidate != null && !candidate.isEmpty) {
+            candidate
+        } else {
+            Rect(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
+        }
+    }
+
+    private fun dispatchDragGesture(
+        target: WebView,
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long,
+    ) {
+        val dist = hypot(endX - startX, endY - startY)
+        if (dist < 1f) return
+        val downTime = SystemClock.uptimeMillis()
+        val steps = 4
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, startX, startY, 0)
+        down.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            target.dispatchTouchEvent(down)
+            for (i in 1..steps) {
+                val t = i.toFloat() / steps.toFloat()
+                val mx = startX + (endX - startX) * t
+                val my = startY + (endY - startY) * t
+                val eventTime = downTime + (durationMs * t).toLong()
+                val move = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_MOVE, mx, my, 0)
+                move.source = InputDevice.SOURCE_TOUCHSCREEN
+                try {
+                    target.dispatchTouchEvent(move)
+                } finally {
+                    move.recycle()
+                }
+            }
+            val up = MotionEvent.obtain(downTime, downTime + durationMs, MotionEvent.ACTION_UP, endX, endY, 0)
+            up.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                target.dispatchTouchEvent(up)
+            } finally {
+                up.recycle()
+            }
+        } finally {
+            down.recycle()
+        }
+    }
+
+    private fun dispatchPinchGesture(
+        target: WebView,
+        cx: Float,
+        cy: Float,
+        scaleFactor: Float,
+    ) {
+        val baseSpan = (minOf(surfaceWidth, surfaceHeight) * 0.16f).coerceIn(48f, 180f)
+        val endSpan = (baseSpan * scaleFactor).coerceIn(24f, 360f)
+        val downTime = SystemClock.uptimeMillis()
+
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            },
+            MotionEvent.PointerProperties().apply {
+                id = 1
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            },
+        )
+        fun coords(span: Float): Array<MotionEvent.PointerCoords> = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                x = cx - span
+                y = cy
+                pressure = 1f
+                size = 1f
+            },
+            MotionEvent.PointerCoords().apply {
+                x = cx + span
+                y = cy
+                pressure = 1f
+                size = 1f
+            },
+        )
+
+        val events = listOf(
+            MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, 1, props.copyOfRange(0, 1), coords(baseSpan).copyOfRange(0, 1), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            MotionEvent.obtain(downTime, downTime + 10L, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, props, coords(baseSpan), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            MotionEvent.obtain(downTime, downTime + 35L, MotionEvent.ACTION_MOVE, 2, props, coords((baseSpan + endSpan) * 0.5f), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            MotionEvent.obtain(downTime, downTime + 60L, MotionEvent.ACTION_MOVE, 2, props, coords(endSpan), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            MotionEvent.obtain(downTime, downTime + 75L, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, props, coords(endSpan), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+            MotionEvent.obtain(downTime, downTime + 90L, MotionEvent.ACTION_UP, 1, props.copyOfRange(0, 1), coords(endSpan).copyOfRange(0, 1), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0),
+        )
+        try {
+            events.forEach { target.dispatchTouchEvent(it) }
+        } finally {
+            events.forEach { it.recycle() }
+        }
+    }
+
+    private fun destroyWebViewSafely() {
+        val current = webView ?: return
+        webView = null
+        pageLoaded = false
+        runCatching {
+            current.stopLoading()
+            (current.parent as? ViewGroup)?.removeView(current)
+            current.clearHistory()
+            current.removeAllViews()
+            current.destroy()
+        }
+    }
+
+    private fun tearDownSurfaceOnly() {
+        destroyWebViewSafely()
+        runCatching { presentation?.dismiss() }
+        presentation = null
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        CyberMapsNavigationState.updateCarMapState(MapRenderState.NO_SURFACE)
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    companion object {
+        private const val TAG = "CyberMapsSurface"
+        private const val VIRTUAL_DISPLAY_NAME = "CyberMapsXCarDisplay"
+        private val DARK_BG = Color.parseColor("#020C18")
+        private val LIGHT_BG = Color.parseColor("#EAF3FA")
     }
 }

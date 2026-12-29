@@ -10,7 +10,7 @@
     <string name="status_auto_connected">Mit Android Auto verbunden</string>
     <string name="status_auto_ready">Bereit für Android Auto</string>
     <string name="status_auto_automotive">Android Automotive OS aktiv</string>
-    <string name="status_auto_subtitle_connected">HUD und Zielsuche auf dem Fahrzeugdisplay aktiv.</string>
+    <string name="status_auto_subtitle_connected">Originale CesiumJS 3D-Web-App wird über VirtualDisplay + Presentation an die Android-Auto-Oberfläche übergeben.</string>
     <string name="status_auto_subtitle_ready">Verbinde dein Smartphone per USB oder kabellos mit dem Fahrzeug.</string>
     <string name="status_location_granted">Standortzugriff aktiv</string>
     <string name="status_location_denied">Standortzugriff erforderlich</string>
@@ -32,7 +32,7 @@
     <string name="label_waiting_gps">Warte auf GPS-Signal…</string>
     <string name="section_quick_actions">Schnellaktionen</string>
     <string name="section_android_auto">Android Auto</string>
-    <string name="android_auto_hint">Hinweis: Auf dem Fahrzeugdisplay läuft aus Sicherheitsgründen ein natives Android Auto Template mit Live-Radar-HUD.</string>
+    <string name="android_auto_hint">Hinweis: Auf dem Fahrzeugdisplay läuft die originale CesiumJS 3D-Karte über VirtualDisplay + Presentation. WebGL-Leistung und Darstellung hängen vom jeweiligen Smartphone/Fahrzeug-GPU-Treiber ab.</string>
 
     <!-- Android Auto Car App Strings -->
     <string name="car_action_search">Ziel</string>
@@ -49,7 +49,18 @@
     <string name="car_info_gps_active">GPS Aktiv</string>
     <string name="car_info_gps_missing">GPS-Freigabe fehlt</string>
     <string name="car_nav_stopped">Navigation beendet</string>
-    <string name="car_nav_auto_drive">Simulierte Fahrt aktiviert</string>
+    <string name="car_action_reload">Neu laden</string>
+    <string name="car_info_surface_title">Cesium 3D-Kartenoberfläche</string>
+    <string name="car_surface_no_surface">Keine Fahrzeugoberfläche verbunden</string>
+    <string name="car_surface_loading">CesiumJS 3D-Web-App wird geladen…</string>
+    <string name="car_surface_ready">Originale CesiumJS 3D-Karte aktiv</string>
+    <string name="car_surface_error">Ladefehler der 3D-Karte</string>
+    <string name="car_surface_crashed">WebGL-Renderer wurde beendet – bitte neu laden</string>
+    <string name="car_gps_disabled">GPS ist auf dem Smartphone deaktiviert</string>
+    <string name="car_gps_lost">GPS-Signal verloren</string>
+    <string name="car_info_reload_map">3D-Karte neu laden</string>
+    <string name="car_nav_auto_drive_unsupported">Keine simulierte Navigation aktiv – echte GPS-Daten erforderlich</string>
+    <string name="renderer_crashed_message">Die WebGL-Ansicht wurde neu gestartet.</string>
 
     <!-- Android Auto Launcher & Bluetooth Diagnostics -->
     <string name="section_bt_status">Bluetooth-Verbindung</string>

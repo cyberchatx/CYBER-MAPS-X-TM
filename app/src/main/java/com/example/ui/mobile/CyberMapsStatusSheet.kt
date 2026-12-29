@@ -65,6 +65,8 @@ import com.example.R
 import com.example.data.AndroidAutoDiagnostics
 import com.example.data.CarConnectionStatus
 import com.example.data.CyberMapsConfig
+import com.example.data.LocationStatus
+import com.example.data.MapRenderState
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -464,6 +466,27 @@ private fun AndroidAutoStatusCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val surfaceStatusRes = when (uiState.carMapState) {
+                MapRenderState.NO_SURFACE -> R.string.car_surface_no_surface
+                MapRenderState.LOADING -> R.string.car_surface_loading
+                MapRenderState.READY -> R.string.car_surface_ready
+                MapRenderState.ERROR -> R.string.car_surface_error
+                MapRenderState.RENDER_PROCESS_GONE -> R.string.car_surface_crashed
+            }
+            val surfaceStatusColor = when (uiState.carMapState) {
+                MapRenderState.READY -> MaterialTheme.colorScheme.secondary
+                MapRenderState.ERROR,
+                MapRenderState.RENDER_PROCESS_GONE -> MaterialTheme.colorScheme.error
+                MapRenderState.LOADING -> MaterialTheme.colorScheme.primary
+                MapRenderState.NO_SURFACE -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                text = "${stringResource(R.string.car_info_surface_title)}: ${stringResource(surfaceStatusRes)}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = surfaceStatusColor,
+                modifier = Modifier.testTag("car_surface_status_text"),
+            )
             Text(
                 text = stringResource(R.string.android_auto_hint),
                 style = MaterialTheme.typography.labelSmall,
@@ -490,47 +513,70 @@ private fun GpsStatusCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val gpsStatus = if (!uiState.hasLocationPermission) {
+                LocationStatus.PERMISSION_DENIED
+            } else {
+                uiState.locationStatus
+            }
+            val isGpsHealthy = gpsStatus == LocationStatus.ACTIVE
+            val isGpsError = gpsStatus == LocationStatus.PERMISSION_DENIED ||
+                gpsStatus == LocationStatus.GPS_DISABLED ||
+                gpsStatus == LocationStatus.LOST
+            val gpsTitle = when (gpsStatus) {
+                LocationStatus.PERMISSION_DENIED -> stringResource(R.string.status_location_denied)
+                LocationStatus.GPS_DISABLED -> stringResource(R.string.car_gps_disabled)
+                LocationStatus.LOST -> stringResource(R.string.car_gps_lost)
+                LocationStatus.SEARCHING -> stringResource(R.string.label_waiting_gps)
+                LocationStatus.ACTIVE -> stringResource(R.string.status_location_granted)
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
-                    imageVector = if (uiState.hasLocationPermission) {
-                        Icons.Rounded.GpsFixed
-                    } else {
+                    imageVector = if (isGpsError) {
                         Icons.Rounded.GpsOff
+                    } else {
+                        Icons.Rounded.GpsFixed
                     },
                     contentDescription = null,
-                    tint = if (uiState.hasLocationPermission) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.error
+                    tint = when {
+                        isGpsHealthy -> MaterialTheme.colorScheme.secondary
+                        isGpsError -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
                     },
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (uiState.hasLocationPermission) {
-                            stringResource(R.string.status_location_granted)
-                        } else {
-                            stringResource(R.string.status_location_denied)
-                        },
+                        text = gpsTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("gps_status_title"),
                     )
                     val loc = uiState.location
                     if (uiState.hasLocationPermission && loc != null) {
-                        Text(
-                            text = String.format(
+                        val subtitleText = if (loc.hasSpeed) {
+                            String.format(
                                 Locale.GERMANY,
                                 "%.4f, %.4f  •  %.0f km/h",
                                 loc.latitude,
                                 loc.longitude,
                                 loc.speedKmh,
-                            ),
+                            )
+                        } else {
+                            String.format(
+                                Locale.GERMANY,
+                                "%.4f, %.4f",
+                                loc.latitude,
+                                loc.longitude,
+                            )
+                        }
+                        Text(
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    } else if (uiState.hasLocationPermission) {
+                    } else if (uiState.hasLocationPermission && gpsStatus == LocationStatus.SEARCHING) {
                         Text(
                             text = stringResource(R.string.label_waiting_gps),
                             style = MaterialTheme.typography.bodySmall,

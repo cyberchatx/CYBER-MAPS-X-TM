@@ -2,6 +2,7 @@ package com.example.car
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.util.Log
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.ScreenManager
@@ -24,19 +25,28 @@ class CyberMapsCarSession : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
         locationTracker = LocationTracker.getInstance(carContext)
-        surfaceRenderer = CyberMapsSurfaceRenderer(carContext)
+        surfaceRenderer = CyberMapsSurfaceRenderer(carContext, locationTracker)
 
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
-                locationTracker.startUpdates()
-                surfaceRenderer.refreshThemeAndRedraw()
+                locationTracker.startUpdates(LocationTracker.CONSUMER_CAR)
+                surfaceRenderer.refreshTheme()
+            }
+
+            override fun onResume(owner: LifecycleOwner) {
+                surfaceRenderer.onHostResume()
+            }
+
+            override fun onPause(owner: LifecycleOwner) {
+                surfaceRenderer.onHostPause()
             }
 
             override fun onStop(owner: LifecycleOwner) {
-                locationTracker.stopUpdates()
+                locationTracker.stopUpdates(LocationTracker.CONSUMER_CAR)
             }
 
             override fun onDestroy(owner: LifecycleOwner) {
+                locationTracker.stopUpdates(LocationTracker.CONSUMER_CAR)
                 surfaceRenderer.release()
             }
         })
@@ -53,10 +63,12 @@ class CyberMapsCarSession : Session() {
             }
 
             override fun onAutoDriveEnabled() {
+                // Intentionally no simulated driving / mock GPS playback.
+                Log.i(TAG, "onAutoDriveEnabled received; simulated navigation is intentionally disabled")
                 CarToast.makeText(
                     carContext,
-                    carContext.getString(R.string.car_nav_auto_drive),
-                    CarToast.LENGTH_SHORT,
+                    carContext.getString(R.string.car_nav_auto_drive_unsupported),
+                    CarToast.LENGTH_LONG,
                 ).show()
             }
         })
@@ -74,9 +86,8 @@ class CyberMapsCarSession : Session() {
 
     override fun onCarConfigurationChanged(newConfiguration: Configuration) {
         super.onCarConfigurationChanged(newConfiguration)
-        // Automatically adapt HUD surface and templates whenever car switches Day/Night, DPI, or screen size
         if (::surfaceRenderer.isInitialized) {
-            surfaceRenderer.refreshThemeAndRedraw()
+            surfaceRenderer.refreshTheme()
         }
         mainScreen?.onCarConfigurationUpdated()
     }
@@ -99,5 +110,9 @@ class CyberMapsCarSession : Session() {
             is GeoIntentResult.SearchQuery -> parsed.query
             null -> null
         }
+    }
+
+    companion object {
+        private const val TAG = "CyberMapsCarSession"
     }
 }

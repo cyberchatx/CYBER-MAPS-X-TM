@@ -1,20 +1,21 @@
 package com.example.ui.mobile
 
-import android.annotation.SuppressLint
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -23,15 +24,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.CyberMapsConfig
+import com.example.data.WebViewSecurityPolicy
 import kotlinx.coroutines.flow.SharedFlow
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CyberMapsWebView(
     commands: SharedFlow<WebViewCommand>,
@@ -42,6 +42,7 @@ fun CyberMapsWebView(
     onPageStarted: (String?) -> Unit,
     onPageFinished: (String?, Boolean) -> Unit,
     onPageError: (String?) -> Unit,
+    onRendererGone: () -> Unit,
     onHistoryUpdated: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -50,6 +51,7 @@ fun CyberMapsWebView(
     val currentHasLocationPermission by rememberUpdatedState(hasLocationPermission)
     val currentOnRequestLocation by rememberUpdatedState(onRequestLocationPermission)
     val currentOnRequestFileChooser by rememberUpdatedState(onRequestFileChooser)
+    val currentOnRendererGone by rememberUpdatedState(onRendererGone)
 
     LaunchedEffect(commands, webViewRef) {
         commands.collect { command ->
@@ -75,6 +77,8 @@ fun CyberMapsWebView(
         onDispose {
             webViewRef?.apply {
                 stopLoading()
+                (parent as? ViewGroup)?.removeView(this)
+                removeAllViews()
                 destroy()
             }
             webViewRef = null
@@ -90,62 +94,28 @@ fun CyberMapsWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 )
                 setBackgroundColor(backgroundColor)
+                // Explicit hardware acceleration for CesiumJS 3D WebGL
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    databaseEnabled = true
-                    setGeolocationEnabled(true)
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    setSupportZoom(true)
-                    mediaPlaybackRequiresUserGesture = false
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    allowFileAccess = false
-                    allowContentAccess = true
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        safeBrowsingEnabled = true
-                    }
-                    javaScriptCanOpenWindowsAutomatically = false
-                    userAgentString = "$userAgentString CyberMapsXAndroid/1.0"
-                }
+                WebViewSecurityPolicy.applyHardenedSettings(
+                    settings = settings,
+                    allowContentAccess = true,
+                    userAgentSuffix = "CyberMapsXAndroid/1.0",
+                )
 
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest,
                     ): Boolean {
-                        val uri = request.url ?: return false
-                        val scheme = uri.scheme?.lowercase() ?: return true
-
-                        // Only allow HTTPS inside WebView; block insecure cleartext HTTP
-                        if (scheme == "https") {
-                            return false
-                        }
-                        if (scheme == "http") {
-                            // Try upgrading or opening externally rather than rendering insecure HTTP
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                            return true
-                        }
-                        // Delegate tel:, mailto:, geo:, sms:, market:, etc. to system apps
-                        if (scheme in setOf("tel", "mailto", "geo", "sms", "smsto", "market")) {
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        }
-                        return true
+                        return WebViewSecurityPolicy.handleNavigationUrl(
+                            context = ctx,
+                            uri = request.url,
+                            allowExternalSchemes = true,
+                        )
                     }
 
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -168,6 +138,25 @@ fun CyberMapsWebView(
                         if (request.isForMainFrame) {
                             onPageError(error.description?.toString())
                         }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: RenderProcessGoneDetail,
+                    ): Boolean {
+                        Log.e(
+                            "CyberMapsWebView",
+                            "Mobile WebView renderer gone (didCrash=${
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else "unknown"
+                            })",
+                        )
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view.destroy()
+                        if (webViewRef === view) {
+                            webViewRef = null
+                        }
+                        currentOnRendererGone()
+                        return true
                     }
                 }
 

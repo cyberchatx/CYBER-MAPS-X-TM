@@ -80,10 +80,13 @@ fun CyberMapsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val locationTracker = remember(context) { LocationTracker.getInstance(context) }
     val liveLocation by locationTracker.location.collectAsStateWithLifecycle()
+    val liveLocationStatus by locationTracker.status.collectAsStateWithLifecycle()
+    val carMapState by CyberMapsNavigationState.carMapState.collectAsStateWithLifecycle()
     val activeDestination by CyberMapsNavigationState.activeDestination.collectAsStateWithLifecycle()
 
     val cacheClearedMsg = stringResource(R.string.cache_cleared_message)
     val adbCopiedMsg = stringResource(R.string.adb_copied_message)
+    val rendererCrashedMsg = stringResource(R.string.renderer_crashed_message)
     val shareChooserTitle = stringResource(R.string.share_url_chooser)
 
     var pendingGeoResultCallback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
@@ -122,8 +125,12 @@ fun CyberMapsScreen(
         }
     }
 
-    LaunchedEffect(liveLocation) {
-        viewModel.syncLocation(liveLocation)
+    LaunchedEffect(liveLocation, liveLocationStatus) {
+        viewModel.syncLocation(liveLocation, liveLocationStatus)
+    }
+
+    LaunchedEffect(carMapState) {
+        viewModel.syncCarMapState(carMapState)
     }
 
     LaunchedEffect(activeDestination) {
@@ -176,6 +183,7 @@ fun CyberMapsScreen(
                 onPageStarted = viewModel::onPageStarted,
                 onPageFinished = viewModel::onPageFinished,
                 onPageError = viewModel::onPageError,
+                onRendererGone = { viewModel.onRendererGone(rendererCrashedMsg) },
                 onHistoryUpdated = viewModel::onHistoryUpdated,
                 modifier = Modifier.fillMaxSize(),
             )

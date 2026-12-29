@@ -16,6 +16,7 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.Step
 import androidx.car.app.navigation.model.TravelEstimate
+import androidx.car.app.navigation.model.Trip
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -28,6 +29,7 @@ import com.example.data.LocationTracker
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.TimeZone
+import androidx.car.app.navigation.model.Destination as CarDestination
 
 class CyberMapsCarNavigationScreen(
     carContext: CarContext,
@@ -37,7 +39,6 @@ class CyberMapsCarNavigationScreen(
 
     private var currentLocation: LocationSnapshot? = locationTracker.location.value
     private var activeDestination: Destination? = CyberMapsNavigationState.activeDestination.value
-    private var isPanMode: Boolean = false
     private var isNavigationReportedStarted: Boolean = false
 
     init {
@@ -46,8 +47,9 @@ class CyberMapsCarNavigationScreen(
                 owner.lifecycleScope.launch {
                     locationTracker.location.collectLatest { loc ->
                         currentLocation = loc
-                        surfaceRenderer.updateState(currentLocation, activeDestination, isPanMode)
-                        if (activeDestination != null) {
+                        val dest = activeDestination
+                        if (dest != null) {
+                            reportTripUpdate(loc, dest)
                             invalidate()
                         }
                     }
@@ -56,7 +58,9 @@ class CyberMapsCarNavigationScreen(
                     CyberMapsNavigationState.activeDestination.collectLatest { dest ->
                         activeDestination = dest
                         updateNavigationManagerState(dest)
-                        surfaceRenderer.updateState(currentLocation, activeDestination, isPanMode)
+                        if (dest != null) {
+                            reportTripUpdate(currentLocation, dest)
+                        }
                         invalidate()
                     }
                 }
@@ -65,7 +69,7 @@ class CyberMapsCarNavigationScreen(
     }
 
     fun onCarConfigurationUpdated() {
-        surfaceRenderer.refreshThemeAndRedraw()
+        surfaceRenderer.refreshTheme()
         invalidate()
     }
 
@@ -78,6 +82,86 @@ class CyberMapsCarNavigationScreen(
             runCatching { navManager.navigationEnded() }
             isNavigationReportedStarted = false
         }
+    }
+
+    private fun buildRoutingData(
+        loc: LocationSnapshot?,
+        dest: Destination,
+    ): Pair<RoutingInfo, TravelEstimate>? {
+        if (loc == null) return null
+        val distanceMeters = computeDistanceMeters(loc, dest)
+        val displayDistance = if (distanceMeters >= 1000.0) {
+            Distance.create(distanceMeters / 1000.0, Distance.UNIT_KILOMETERS)
+        } else {
+            Distance.create(distanceMeters.coerceAtLeast(1.0), Distance.UNIT_METERS)
+        }
+
+        // Only compute remaining time from REAL measured GPS speed; never fabricate/simulate an ETA
+        val realSpeedMs = if (loc.hasSpeed && loc.speedKmh >= MIN_MOVING_SPEED_KMH) {
+            loc.speedKmh / 3.6
+        } else {
+            null
+        }
+        val remainingSeconds = if (realSpeedMs != null) {
+            (distanceMeters / realSpeedMs).toLong().coerceAtLeast(1L)
+        } else {
+            TravelEstimate.REMAINING_TIME_UNKNOWN
+        }
+        val arrivalTimeMillis = if (remainingSeconds != TravelEstimate.REMAINING_TIME_UNKNOWN) {
+            System.currentTimeMillis() + remainingSeconds * 1000L
+        } else {
+            0L
+        }
+
+        val navArrow = CarIcon.Builder(
+            IconCompat.createWithResource(carContext, R.drawable.ic_car_nav_arrow)
+        ).build()
+
+        val maneuver = Maneuver.Builder(
+            if (distanceMeters < 100.0) Maneuver.TYPE_DESTINATION else Maneuver.TYPE_STRAIGHT
+        )
+            .setIcon(navArrow)
+            .build()
+
+        val step = Step.Builder(dest.name)
+            .setManeuver(maneuver)
+            .setRoad(dest.address)
+            .build()
+
+        val routingInfo = RoutingInfo.Builder()
+            .setCurrentStep(step, displayDistance)
+            .build()
+
+        val estimateBuilder = TravelEstimate.Builder(
+            displayDistance,
+            DateTimeWithZone.create(arrivalTimeMillis, TimeZone.getDefault()),
+        )
+            .setRemainingTimeSeconds(remainingSeconds)
+            .setRemainingDistanceColor(CarColor.BLUE)
+            .setRemainingTimeColor(CarColor.GREEN)
+
+        return routingInfo to estimateBuilder.build()
+    }
+
+    private fun reportTripUpdate(loc: LocationSnapshot?, dest: Destination) {
+        val navManager = carContext.getCarService(NavigationManager::class.java)
+        val routingData = buildRoutingData(loc, dest) ?: return
+        val (routingInfo, travelEstimate) = routingData
+        val carDest = CarDestination.Builder()
+            .setName(dest.name)
+            .setAddress(dest.address)
+            .build()
+        val trip = Trip.Builder()
+            .addDestination(carDest, travelEstimate)
+            .apply {
+                routingInfo.currentStep?.let { step ->
+                    routingInfo.currentDistance?.let { dist ->
+                        addStep(step, travelEstimate)
+                    }
+                }
+            }
+            .build()
+        runCatching { navManager.updateTrip(trip) }
     }
 
     override fun onGetTemplate(): Template {
@@ -106,7 +190,9 @@ class CyberMapsCarNavigationScreen(
                     .setIcon(infoIcon)
                     .setTitle(carContext.getString(R.string.car_action_info))
                     .setOnClickListener {
-                        screenManager.push(CyberMapsCarInfoScreen(carContext, locationTracker))
+                        screenManager.push(
+                            CyberMapsCarInfoScreen(carContext, locationTracker, surfaceRenderer)
+                        )
                     }
                     .build()
             )
@@ -123,7 +209,6 @@ class CyberMapsCarNavigationScreen(
             )
         }
 
-        // First param = light mode (day), second param = dark mode (night)
         val adaptiveBackground = CarColor.createCustom(
             0xFFEAF3FA.toInt(),
             0xFF020C18.toInt(),
@@ -132,15 +217,16 @@ class CyberMapsCarNavigationScreen(
             .setActionStrip(actionStripBuilder.build())
             .setBackgroundColor(adaptiveBackground)
 
-        // Guard API Level 2+ interactive map controls so older API Level 1 head units also work seamlessly
-        if (carContext.carAppApiLevel >= 2) {
+        // Guard API Level 2+ interactive map controls so older API Level 1 head units also work cleanly
+        val apiLevel = runCatching { carContext.carAppApiLevel }.getOrDefault(1)
+        if (apiLevel >= 2) {
             val zoomInIcon = CarIcon.Builder(
                 IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_in)
             ).build()
             val zoomOutIcon = CarIcon.Builder(
                 IconCompat.createWithResource(carContext, R.drawable.ic_car_zoom_out)
             ).build()
-            val recenterIcon = CarIcon.Builder(
+            val reloadIcon = CarIcon.Builder(
                 IconCompat.createWithResource(carContext, R.drawable.ic_car_recenter)
             ).build()
 
@@ -160,75 +246,35 @@ class CyberMapsCarNavigationScreen(
                 )
                 .addAction(
                     Action.Builder()
-                        .setIcon(recenterIcon)
-                        .setOnClickListener { surfaceRenderer.recenter() }
+                        .setIcon(reloadIcon)
+                        .setOnClickListener { surfaceRenderer.reload() }
                         .build()
                 )
                 .build()
 
             builder.setMapActionStrip(mapActionStrip)
-            builder.setPanModeListener { panMode ->
-                isPanMode = panMode
-                surfaceRenderer.updateState(currentLocation, activeDestination, isPanMode)
-            }
+            builder.setPanModeListener { }
         }
 
         val dest = activeDestination
         if (dest != null) {
-            val distanceMeters = computeDistanceMeters(currentLocation, dest)
-            val displayDistance = if (distanceMeters >= 1000.0) {
-                Distance.create(distanceMeters / 1000.0, Distance.UNIT_KILOMETERS)
-            } else {
-                Distance.create(distanceMeters.coerceAtLeast(10.0), Distance.UNIT_METERS)
+            val routingData = buildRoutingData(currentLocation, dest)
+            if (routingData != null) {
+                builder.setNavigationInfo(routingData.first)
+                builder.setDestinationTravelEstimate(routingData.second)
             }
-
-            val speedMs = currentLocation?.speedKmh?.takeIf { it > 10f }?.div(3.6) ?: 12.5
-            val remainingSeconds = (distanceMeters / speedMs).toLong().coerceAtLeast(30L)
-            val arrivalMillis = System.currentTimeMillis() + remainingSeconds * 1000L
-
-            val navArrow = CarIcon.Builder(
-                IconCompat.createWithResource(carContext, R.drawable.ic_car_nav_arrow)
-            ).build()
-
-            val maneuver = Maneuver.Builder(
-                if (distanceMeters < 100.0) Maneuver.TYPE_DESTINATION else Maneuver.TYPE_STRAIGHT
-            )
-                .setIcon(navArrow)
-                .build()
-
-            val step = Step.Builder(dest.name)
-                .setManeuver(maneuver)
-                .setRoad(dest.address)
-                .build()
-
-            val routingInfo = RoutingInfo.Builder()
-                .setCurrentStep(step, displayDistance)
-                .build()
-
-            val travelEstimate = TravelEstimate.Builder(
-                displayDistance,
-                DateTimeWithZone.create(arrivalMillis, TimeZone.getDefault()),
-            )
-                .setRemainingTimeSeconds(remainingSeconds)
-                .setRemainingDistanceColor(
-                    CarColor.createCustom(0xFF006E8A.toInt(), 0xFF00E5FF.toInt())
-                )
-                .setRemainingTimeColor(
-                    CarColor.createCustom(0xFF007A43.toInt(), 0xFF00E676.toInt())
-                )
-                .build()
-
-            builder.setNavigationInfo(routingInfo)
-            builder.setDestinationTravelEstimate(travelEstimate)
         }
 
         return builder.build()
     }
 
-    private fun computeDistanceMeters(loc: LocationSnapshot?, dest: Destination): Double {
-        if (loc == null) return 0.0
+    private fun computeDistanceMeters(loc: LocationSnapshot, dest: Destination): Double {
         val out = FloatArray(1)
         Location.distanceBetween(loc.latitude, loc.longitude, dest.latitude, dest.longitude, out)
         return out[0].toDouble()
+    }
+
+    companion object {
+        private const val MIN_MOVING_SPEED_KMH = 5f
     }
 }

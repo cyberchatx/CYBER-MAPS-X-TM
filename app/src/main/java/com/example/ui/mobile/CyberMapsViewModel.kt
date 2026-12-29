@@ -14,7 +14,9 @@ import com.example.data.CyberMapsNavigationState
 import com.example.data.Destination
 import com.example.data.GeoIntentResult
 import com.example.data.LocationSnapshot
+import com.example.data.LocationStatus
 import com.example.data.LocationTracker
+import com.example.data.MapRenderState
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -33,7 +35,9 @@ data class CyberMapsUiState(
     val isStatusSheetOpen: Boolean = false,
     val carConnectionStatus: CarConnectionStatus = CarConnectionStatus.NOT_CONNECTED,
     val hasLocationPermission: Boolean = false,
+    val locationStatus: LocationStatus = LocationStatus.SEARCHING,
     val location: LocationSnapshot? = null,
+    val carMapState: MapRenderState = MapRenderState.NO_SURFACE,
     val activeDestination: Destination? = null,
     val toastMessage: String? = null,
     val diagnostics: AutoDiagnosticsSnapshot = AutoDiagnosticsSnapshot(),
@@ -57,7 +61,9 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
         CyberMapsUiState(
             hasLocationPermission = runCatching { locationTracker.checkLocationPermission() }
                 .getOrDefault(false),
+            locationStatus = locationTracker.status.value,
             location = locationTracker.location.value,
+            carMapState = CyberMapsNavigationState.carMapState.value,
             activeDestination = CyberMapsNavigationState.activeDestination.value,
             diagnostics = runCatching { AndroidAutoDiagnostics.inspect(appContext) }
                 .getOrDefault(AutoDiagnosticsSnapshot()),
@@ -118,16 +124,20 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun startLocationUpdates() {
-        runCatching { locationTracker.startUpdates() }
+        runCatching { locationTracker.startUpdates(LocationTracker.CONSUMER_PHONE) }
             .onFailure { Log.w(TAG, "Failed to start location updates: ${it.message}") }
     }
 
     fun stopLocationUpdates() {
-        runCatching { locationTracker.stopUpdates() }
+        runCatching { locationTracker.stopUpdates(LocationTracker.CONSUMER_PHONE) }
     }
 
-    fun syncLocation(snapshot: LocationSnapshot?) {
-        _uiState.update { it.copy(location = snapshot) }
+    fun syncLocation(snapshot: LocationSnapshot?, status: LocationStatus) {
+        _uiState.update { it.copy(location = snapshot, locationStatus = status) }
+    }
+
+    fun syncCarMapState(state: MapRenderState) {
+        _uiState.update { it.copy(carMapState = state) }
     }
 
     fun syncActiveDestination(destination: Destination?) {
@@ -157,6 +167,7 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onPageStarted(url: String?) {
+        CyberMapsNavigationState.updatePhoneMapState(MapRenderState.LOADING)
         _uiState.update {
             it.copy(
                 currentUrl = url ?: it.currentUrl,
@@ -168,6 +179,7 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onPageFinished(url: String?, canGoBack: Boolean) {
+        CyberMapsNavigationState.updatePhoneMapState(MapRenderState.READY)
         _uiState.update {
             it.copy(
                 currentUrl = url ?: it.currentUrl,
@@ -179,11 +191,24 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onPageError(description: String?) {
+        CyberMapsNavigationState.updatePhoneMapState(MapRenderState.ERROR)
         _uiState.update {
             it.copy(
                 isLoading = false,
                 isPageError = true,
                 errorDescription = description,
+            )
+        }
+    }
+
+    fun onRendererGone(message: String) {
+        CyberMapsNavigationState.updatePhoneMapState(MapRenderState.RENDER_PROCESS_GONE)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isPageError = true,
+                errorDescription = message,
+                toastMessage = message,
             )
         }
     }
