@@ -1,0 +1,6 @@
+{
+  "name": "Cyber Maps X",
+  "description": "Cyber Maps X web app wrapped as a native Android APK with full Android Auto navigation and HUD companion support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

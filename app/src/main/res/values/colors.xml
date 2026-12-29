@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cyber_bg">#FF020C18</color>
+    <color name="cyber_surface">#FF071525</color>
+    <color name="cyber_cyan">#FF00E5FF</color>
+    <color name="cyber_cyan_dark">#FF008FA3</color>
+    <color name="cyber_emerald">#FF00E676</color>
+    <color name="cyber_emerald_dark">#FF00A152</color>
+    <color name="cyber_white">#FFEBF7FF</color>
+</resources>

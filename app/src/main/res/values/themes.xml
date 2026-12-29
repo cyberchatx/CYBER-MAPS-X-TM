@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/cyber_bg</item>
+        <item name="android:statusBarColor">@color/cyber_bg</item>
+        <item name="android:navigationBarColor">@color/cyber_bg</item>
+    </style>
+
+    <style name="CyberMapsCarTheme">
+        <item name="carColorPrimary">@color/cyber_cyan</item>
+        <item name="carColorPrimaryDark">@color/cyber_cyan_dark</item>
+        <item name="carColorSecondary">@color/cyber_emerald</item>
+        <item name="carColorSecondaryDark">@color/cyber_emerald_dark</item>
+    </style>
+</resources>

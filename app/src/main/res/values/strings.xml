@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name">Cyber Maps X</string>
+    <string name="cyber_maps_url">https://cybermaps-x.base44.app</string>
+    <string name="car_app_description">Android Auto Navigations- und HUD-Begleiter für Cyber Maps X</string>
+
+    <!-- Mobile WebView & Sheet Strings -->
+    <string name="cd_car_menu_button">Android Auto Status und Optionen</string>
+    <string name="cd_close_sheet">Schließen</string>
+    <string name="cd_retry_connection">Erneut laden</string>
+    <string name="status_auto_connected">Mit Android Auto verbunden</string>
+    <string name="status_auto_ready">Bereit für Android Auto</string>
+    <string name="status_auto_automotive">Android Automotive OS aktiv</string>
+    <string name="status_auto_subtitle_connected">HUD und Zielsuche auf dem Fahrzeugdisplay aktiv.</string>
+    <string name="status_auto_subtitle_ready">Verbinde dein Smartphone per USB oder kabellos mit dem Fahrzeug.</string>
+    <string name="status_location_granted">Standortzugriff aktiv</string>
+    <string name="status_location_denied">Standortzugriff erforderlich</string>
+    <string name="action_grant_location">GPS erlauben</string>
+    <string name="action_reload">Neu laden</string>
+    <string name="action_home">Startseite</string>
+    <string name="action_open_browser">Im Browser öffnen</string>
+    <string name="action_share_link">Link teilen</string>
+    <string name="action_clear_cache">Cache leeren</string>
+    <string name="action_retry">Erneut versuchen</string>
+    <string name="error_load_title">Verbindung fehlgeschlagen</string>
+    <string name="error_load_message">Cyber Maps X konnte nicht geladen werden. Prüfe deine Internetverbindung und versuche es erneut.</string>
+    <string name="share_url_chooser">Cyber Maps X teilen</string>
+    <string name="cache_cleared_message">Web-Cache wurde geleert</string>
+    <string name="active_destination_label">Aktives Ziel</string>
+    <string name="action_clear_destination">Beenden</string>
+    <string name="label_gps_telemetry">Live-Telemetrie</string>
+    <string name="label_speed_format">%.0f km/h</string>
+    <string name="label_waiting_gps">Warte auf GPS-Signal…</string>
+    <string name="section_quick_actions">Schnellaktionen</string>
+    <string name="section_android_auto">Android Auto</string>
+    <string name="android_auto_hint">Hinweis: Auf dem Fahrzeugdisplay läuft aus Sicherheitsgründen ein natives Android Auto Template mit Live-Radar-HUD.</string>
+
+    <!-- Android Auto Car App Strings -->
+    <string name="car_action_search">Ziel</string>
+    <string name="car_action_info">Status</string>
+    <string name="car_action_stop">Beenden</string>
+    <string name="car_action_recenter">Zentrieren</string>
+    <string name="car_action_zoom_in">Vergrößern</string>
+    <string name="car_action_zoom_out">Verkleinern</string>
+    <string name="car_search_hint">Adresse oder Ort suchen…</string>
+    <string name="car_search_no_results">Keine Ergebnisse gefunden</string>
+    <string name="car_search_empty">Tippe ein Ziel ein, um die Navigation zu starten.</string>
+    <string name="car_info_title">Cyber Maps X Status</string>
+    <string name="car_info_open_phone">Auf Smartphone öffnen</string>
+    <string name="car_info_gps_active">GPS Aktiv</string>
+    <string name="car_info_gps_missing">GPS-Freigabe fehlt</string>
+    <string name="car_nav_stopped">Navigation beendet</string>
+    <string name="car_nav_auto_drive">Simulierte Fahrt aktiviert</string>
+</resources>
