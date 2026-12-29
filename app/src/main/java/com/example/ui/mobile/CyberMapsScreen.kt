@@ -1,8 +1,12 @@
 package com.example.ui.mobile
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.webkit.ValueCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +65,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.AndroidAutoDiagnostics
 import com.example.data.CarConnectionStatus
 import com.example.data.CyberMapsConfig
 import com.example.data.CyberMapsNavigationState
@@ -78,6 +83,7 @@ fun CyberMapsScreen(
     val activeDestination by CyberMapsNavigationState.activeDestination.collectAsStateWithLifecycle()
 
     val cacheClearedMsg = stringResource(R.string.cache_cleared_message)
+    val adbCopiedMsg = stringResource(R.string.adb_copied_message)
     val shareChooserTitle = stringResource(R.string.share_url_chooser)
 
     var pendingGeoResultCallback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
@@ -91,6 +97,12 @@ fun CyberMapsScreen(
         viewModel.onLocationPermissionResult(granted)
         pendingGeoResultCallback?.invoke(granted)
         pendingGeoResultCallback = null
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onBluetoothPermissionResult(granted)
     }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
@@ -200,9 +212,13 @@ fun CyberMapsScreen(
             }
 
             // Compact unobtrusive Android Auto status / menu button (48.dp touch target)
-            val isAutoConnected = uiState.carConnectionStatus != CarConnectionStatus.NOT_CONNECTED
+            val isAutoConnected = uiState.carConnectionStatus != CarConnectionStatus.NOT_CONNECTED ||
+                uiState.diagnostics.isBluetoothAudioConnected
             Surface(
-                onClick = { viewModel.setStatusSheetOpen(true) },
+                onClick = {
+                    viewModel.refreshDiagnostics()
+                    viewModel.setStatusSheetOpen(true)
+                },
                 shape = CircleShape,
                 color = if (isAutoConnected) {
                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
@@ -247,6 +263,26 @@ fun CyberMapsScreen(
             uiState = uiState,
             onDismiss = { viewModel.setStatusSheetOpen(false) },
             onRequestLocation = { requestLocationFlow {} },
+            onRequestBluetooth = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    viewModel.refreshDiagnostics()
+                }
+            },
+            onOpenAndroidAuto = {
+                AndroidAutoDiagnostics.openAndroidAutoSettings(context)
+            },
+            onCopyAdbCommand = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(
+                    ClipData.newPlainText(
+                        "ADB Command",
+                        AndroidAutoDiagnostics.ADB_INSTALL_COMMAND,
+                    )
+                )
+                viewModel.showMessage(adbCopiedMsg)
+            },
             onReload = viewModel::reload,
             onGoHome = viewModel::goHome,
             onOpenInBrowser = {

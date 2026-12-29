@@ -50,4 +50,18 @@
     <string name="car_info_gps_missing">GPS-Freigabe fehlt</string>
     <string name="car_nav_stopped">Navigation beendet</string>
     <string name="car_nav_auto_drive">Simulierte Fahrt aktiviert</string>
+
+    <!-- Android Auto Launcher & Bluetooth Diagnostics -->
+    <string name="section_bt_status">Bluetooth-Verbindung</string>
+    <string name="status_bt_connected">Bluetooth-Gerät / Navi verbunden</string>
+    <string name="status_bt_disconnected">Kein Bluetooth-Audio verbunden</string>
+    <string name="status_bt_permission_needed">Bluetooth-Freigabe für Erkennung nötig</string>
+    <string name="action_grant_bluetooth">Bluetooth erlauben</string>
+    <string name="action_open_android_auto">Android Auto öffnen</string>
+    <string name="action_copy_adb">ADB-Befehl kopieren</string>
+    <string name="adb_copied_message">ADB-Installationsbefehl kopiert</string>
+    <string name="diag_play_ok">Quelle: Google Play — im Android-Auto-Launcher freigegeben.</string>
+    <string name="diag_sideload_title">Wichtig: Warum die App in Android Auto evtl. fehlt</string>
+    <string name="diag_sideload_body">Google Android Auto blendet direkt installierte APKs (z. B. von GitHub) für Navigations-Apps selbst bei „Unbekannte Quellen“ aus. Damit Cyber Maps X immer im Navi erscheint, installiere die APK über Google Play (Interne Tests) oder per ADB mit Play-Installer-Flag:</string>
+    <string name="diag_bluetooth_wireless_hint">Hinweis: Drahtloses Android Auto koppelt per Bluetooth und überträgt das Display per WLAN.</string>
 </resources>

@@ -43,3 +43,13 @@ jobs:
           name: Cyber-Maps-X-AndroidAuto-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Android Auto installation note
+        run: |
+          echo "### Cyber Maps X — Android Auto Installation" >> "$GITHUB_STEP_SUMMARY"
+          echo "Google Android Auto hides sideloaded Navigation APKs unless installed with Play Store source." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```bash' >> "$GITHUB_STEP_SUMMARY"
+          echo 'adb install -i "com.android.vending" -r app-debug.apk' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "Or upload to **Google Play Console → Internal Testing** for automatic visibility in Android Auto." >> "$GITHUB_STEP_SUMMARY"

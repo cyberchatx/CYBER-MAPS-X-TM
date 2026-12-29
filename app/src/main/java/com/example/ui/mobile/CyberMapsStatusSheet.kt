@@ -21,15 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsOff
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AndroidAutoDiagnostics
 import com.example.data.CarConnectionStatus
 import com.example.data.CyberMapsConfig
 import java.util.Locale
@@ -67,6 +73,9 @@ fun CyberMapsStatusSheet(
     uiState: CyberMapsUiState,
     onDismiss: () -> Unit,
     onRequestLocation: () -> Unit,
+    onRequestBluetooth: () -> Unit,
+    onOpenAndroidAuto: () -> Unit,
+    onCopyAdbCommand: () -> Unit,
     onReload: () -> Unit,
     onGoHome: () -> Unit,
     onOpenInBrowser: () -> Unit,
@@ -184,6 +193,21 @@ fun CyberMapsStatusSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                // Bluetooth Head Unit Detection Card
+                BluetoothStatusCard(
+                    uiState = uiState,
+                    onRequestBluetooth = onRequestBluetooth,
+                    onOpenAndroidAuto = onOpenAndroidAuto,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Android Auto Installer Visibility Diagnostic Card
+                AndroidAutoInstallerCard(
+                    isFromPlayStore = uiState.diagnostics.isInstalledFromPlayStore,
+                    onCopyAdbCommand = onCopyAdbCommand,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 // Active Destination Card (if active via Android Auto or geo: intent)
                 val destination = uiState.activeDestination
@@ -534,6 +558,216 @@ private fun GpsStatusCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.action_grant_location))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BluetoothStatusCard(
+    uiState: CyberMapsUiState,
+    onRequestBluetooth: () -> Unit,
+    onOpenAndroidAuto: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val diag = uiState.diagnostics
+    val btConnected = diag.isBluetoothAudioConnected
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (btConnected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = modifier.border(
+            width = 1.dp,
+            color = if (btConnected) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.outline
+            },
+            shape = RoundedCornerShape(16.dp),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = if (btConnected) {
+                        Icons.Rounded.BluetoothConnected
+                    } else {
+                        Icons.Rounded.Bluetooth
+                    },
+                    contentDescription = null,
+                    tint = if (btConnected) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.section_bt_status),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = when {
+                            !diag.hasBluetoothPermission -> stringResource(R.string.status_bt_permission_needed)
+                            btConnected -> stringResource(R.string.status_bt_connected)
+                            else -> stringResource(R.string.status_bt_disconnected)
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.diag_bluetooth_wireless_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!diag.hasBluetoothPermission) {
+                    FilledTonalButton(
+                        onClick = onRequestBluetooth,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("grant_bluetooth_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bluetooth,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_grant_bluetooth),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenAndroidAuto,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("open_android_auto_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_open_android_auto),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AndroidAutoInstallerCard(
+    isFromPlayStore: Boolean,
+    onCopyAdbCommand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isFromPlayStore) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        },
+        modifier = modifier.border(
+            width = 1.dp,
+            color = if (isFromPlayStore) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            },
+            shape = RoundedCornerShape(16.dp),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = if (isFromPlayStore) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+                Text(
+                    text = if (isFromPlayStore) {
+                        stringResource(R.string.diag_play_ok)
+                    } else {
+                        stringResource(R.string.diag_sideload_title)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (!isFromPlayStore) {
+                Text(
+                    text = stringResource(R.string.diag_sideload_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = AndroidAutoDiagnostics.ADB_INSTALL_COMMAND,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCopyAdbCommand,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("copy_adb_command_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_copy_adb))
                 }
             }
         }

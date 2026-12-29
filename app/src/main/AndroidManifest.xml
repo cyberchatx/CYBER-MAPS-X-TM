@@ -10,13 +10,29 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
+    <!-- Bluetooth status detection for car head unit pairing -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:targetApi="s" />
+
     <!-- Android Auto Car App Library Navigation & Surface access -->
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
+    <!-- Allow checking Android Auto host availability & launching settings on Android 11+ -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+    </queries>
+
     <!-- Optional hardware features so APK installs cleanly on all head units & rotary devices -->
     <uses-feature
         android:name="android.hardware.location.gps"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -48,10 +64,13 @@
         android:theme="@style/Theme.MyApplication"
         android:usesCleartextTraffic="false">
 
-        <!-- Android Auto descriptor & broadest Car App API level for universal compatibility -->
+        <!-- Android Auto descriptor, icon, theme & broadest Car App API level -->
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@drawable/ic_cyber_maps_user_logo" />
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
@@ -88,11 +107,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Android Auto CarAppService (Navigation Category) -->
+        <!-- Android Auto CarAppService (Navigation Category) with universal PNG icon -->
         <service
             android:name=".car.CyberMapsCarAppService"
+            android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_cyber_maps_user_logo"
             android:label="@string/app_name"
             tools:ignore="ExportedService">
             <intent-filter>

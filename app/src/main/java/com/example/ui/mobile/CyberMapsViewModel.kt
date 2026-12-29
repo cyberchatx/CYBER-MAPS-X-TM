@@ -6,6 +6,8 @@ import android.util.Log
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Observer
+import com.example.data.AndroidAutoDiagnostics
+import com.example.data.AutoDiagnosticsSnapshot
 import com.example.data.CarConnectionStatus
 import com.example.data.CyberMapsConfig
 import com.example.data.CyberMapsNavigationState
@@ -34,6 +36,7 @@ data class CyberMapsUiState(
     val location: LocationSnapshot? = null,
     val activeDestination: Destination? = null,
     val toastMessage: String? = null,
+    val diagnostics: AutoDiagnosticsSnapshot = AutoDiagnosticsSnapshot(),
 )
 
 sealed interface WebViewCommand {
@@ -56,6 +59,8 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
                 .getOrDefault(false),
             location = locationTracker.location.value,
             activeDestination = CyberMapsNavigationState.activeDestination.value,
+            diagnostics = runCatching { AndroidAutoDiagnostics.inspect(appContext) }
+                .getOrDefault(AutoDiagnosticsSnapshot()),
         )
     )
     val uiState: StateFlow<CyberMapsUiState> = _uiState.asStateFlow()
@@ -94,6 +99,21 @@ class CyberMapsViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(hasLocationPermission = granted) }
         if (granted) {
             locationTracker.refreshAfterPermissionGranted()
+        }
+    }
+
+    fun refreshDiagnostics() {
+        val snapshot = runCatching { AndroidAutoDiagnostics.inspect(appContext) }
+            .getOrDefault(AutoDiagnosticsSnapshot())
+        _uiState.update { it.copy(diagnostics = snapshot) }
+    }
+
+    fun onBluetoothPermissionResult(granted: Boolean) {
+        refreshDiagnostics()
+        if (granted) {
+            _uiState.update {
+                it.copy(diagnostics = it.diagnostics.copy(hasBluetoothPermission = true))
+            }
         }
     }
 
